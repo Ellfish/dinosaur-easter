@@ -12,12 +12,13 @@ Built with vanilla JavaScript and HTML5 Canvas — no libraries, no build step.
 
 Open `index.html` in any modern browser (double-click it).
 
-| Action | Keys |
-| --- | --- |
-| Move | Arrow keys or WASD |
-| Open the nearby box | Space |
-| Instant restart | R (any time), or the Play Again button |
-| Mute / unmute | M, or the speaker button |
+| Action | Keys (desktop) | Touch (phone/tablet) |
+| --- | --- | --- |
+| Move | Arrow keys or WASD | Tap where you want him to go (or drag to steer) |
+| Open the nearby box | Space | Tap the box |
+| Stop | Release keys | Tap the boy himself |
+| Instant restart | R | Tap the restart chip (bottom-left) or Play Again |
+| Mute / unmute | M | Tap the speaker button |
 
 - Collect **12 eggs** to win.
 - Reveal a dinosaur — an urgent alarm sounds — and you have **3 seconds** to
@@ -28,6 +29,14 @@ Open `index.html` in any modern browser (double-click it).
 - The win card waits for the final eating animation to finish.
 - Getting eaten shows GAME OVER; restarting resets the world, the camera and
   your egg count to zero.
+
+## Playing on a phone
+
+- **Tap anywhere** and he walks to that spot; drag to keep steering.
+- **Tap a box** that's out of reach and he walks over and opens it automatically.
+- Tapping a box already within reach opens it straight away — same as Space.
+- In portrait the game suggests rotating for a bigger view, but stays playable.
+- Keyboard input still wins if you use it (handy for touch-screen laptops).
 
 ## The main knobs
 
@@ -87,6 +96,7 @@ DINOSAUR_EASTER.restart();
 | M6 | Full state machine, one clean reset, R + Play Again + click restart |
 | M7 | Title card, WebAudio bleeps + dinosaur danger alarm, mute toggle |
 | M8 | Walk bob, box wobble, particles, confetti, deterministic meadow décor |
+| M9 | Mobile support: tap-to-walk, tap-a-box to auto-walk and open, tap ripple prompt, tappable restart chip, rotate hint |
 
 ## Files
 

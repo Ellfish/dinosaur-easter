@@ -11,7 +11,8 @@
 > neck, black pants, grey top with Christmas-light coloured dots, yellow sparkly
 > gumboots; box side flaps, light tape
 > and address card removed; dinosaurs continuously turn to face and track the
-> player; the dinosaur reveal uses an urgent alarm.
+> player; the dinosaur reveal uses an urgent alarm; mobile support with
+> tap-to-walk, tap-a-box auto-open and a portrait rotate hint.
 
 A 2D top-down roguelite scavenger/loot game in HTML5 Canvas. A boy hunts for
 easter eggs hidden in cardboard boxes scattered across an endless field — but
@@ -171,6 +172,18 @@ Walk-cycle bob, box-open pop, dino idle chomp, particle pass, colour tuning,
 final CONFIG comments.
 **Run & test:** a full run start-to-win and start-to-death feels juicy; every
 CONFIG number visibly does something.
+
+### M9 — Mobile support
+Tap-to-walk: tapping the ground sets a destination and the boy walks there;
+dragging steers in real time. Tapping a box within reach opens it (same path as
+SPACE, processed after the dinosaur checks); tapping a distant box walks him
+over and auto-opens it. Tap the boy to stop; the restart chip is tappable. The
+prompt bubble shows a tap ripple instead of the SPACE keycap on touch devices,
+the title adapts its controls line and start label, and portrait phones get a
+"rotate for a bigger view" nudge.
+**Run & test:** on a phone, tap around the meadow, tap a far box and watch him
+walk over and open it, rotate the phone and see the nudge; keyboard play is
+unchanged.
 
 ## Art direction
 

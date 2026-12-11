@@ -120,6 +120,13 @@ function fit() {
   canvas.style.width = Math.max(1, Math.floor(W * scale)) + 'px';
   canvas.style.height = Math.max(1, Math.floor(H * scale)) + 'px';
   vignette = null;
+
+  // Entering portrait on a phone gets a gentle "rotate" nudge.
+  const portrait = isPortrait();
+  if (portrait !== wasPortrait) {
+    wasPortrait = portrait;
+    if (portrait && touchMode && state === 'playing') rotateToastTimer = 3;
+  }
 }
 
 /* Canvas primitives -------------------------------------------------------- */
@@ -282,11 +289,33 @@ function toGamePoint(e) {
   };
 }
 function hitMute(p) { return dist(p.x, p.y, 38, 38) <= 27; }
+function hitRect(p, r) {
+  return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+function restartChipRect() { return { x: 16, y: H - 48, w: 112, h: 30 }; }
+function isPortrait() { return window.innerHeight > window.innerWidth; }
+function toWorldPoint(p) {
+  return {
+    x: (camera.x - W / 2) + p.x,
+    y: (camera.y - H / 2) + p.y
+  };
+}
+function boxAtPoint(wx, wy, radius) {
+  let best = null;
+  let bestD = radius * radius;
+  for (const b of boxes) {
+    if (b.opened || b.hidden) continue;
+    const d = dist2(wx, wy, b.x, b.y);
+    if (d < bestD) { bestD = d; best = b; }
+  }
+  return best;
+}
 function syncCursor() {
   let pointer = false;
   if (hitMute(mouse)) pointer = true;
   else if (state === 'title') pointer = true;
   else if (state === 'gameover' || state === 'win') pointer = true;
+  else if (state === 'playing' && hitRect(mouse, restartChipRect())) pointer = true;
   if (pointer !== cursorPointer) {
     cursorPointer = pointer;
     canvas.style.cursor = pointer ? 'pointer' : 'default';
@@ -316,6 +345,18 @@ let eggVariantCursor = 0;
 let speciesBag = [];
 let uiConfetti = [];
 let player = { x: 0, y: 0, dir: 'down', face: 1, walk: 0, moving: false };
+
+/* Mobile / touch input state */
+let touchMode =
+  (navigator.maxTouchPoints > 0) ||
+  (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+let wasPortrait = window.innerHeight > window.innerWidth;
+let walkTarget = null;      // {x, y} world point the boy is walking to
+let walkBox = null;         // box we're walking toward to auto-open
+let touchOpenBox = null;    // box tapped in range, opened after dino checks
+let activePointerId = null;
+let tapDownPoint = null;
+let rotateToastTimer = 0;
 
 /* ---------------------------------------------------------------------------
    Box generation & world seeding
@@ -463,6 +504,12 @@ function resetWorld() {
   player.face = 1;
   player.walk = 0;
   player.moving = false;
+  walkTarget = null;
+  walkBox = null;
+  touchOpenBox = null;
+  activePointerId = null;
+  tapDownPoint = null;
+  rotateToastTimer = (touchMode && isPortrait()) ? 4 : 0;
   seedBoxes();
 }
 
@@ -504,6 +551,10 @@ function tryOpenBox() {
   if (state !== 'playing') return;
   const b = nearestBoxInRange();
   if (!b) return;
+  openBox(b);
+}
+
+function openBox(b) {
   b.opened = true;
   promptBox = null;
 
@@ -557,6 +608,9 @@ function killPlayer(dino) {
   if (state !== 'playing') return;
   state = 'dying';
   deathTimer = CONFIG.DEATH_ANIM_SECONDS;
+  walkTarget = null;
+  walkBox = null;
+  touchOpenBox = null;
   // Any egg that has not reached his mouth yet is lost.
   effects = effects.filter(e => e.kind !== 'eat');
   if (dino) {
@@ -760,9 +814,11 @@ function updatePlayer(dt) {
 
   let ax = (right ? 1 : 0) - (left ? 1 : 0);
   let ay = (down ? 1 : 0) - (up ? 1 : 0);
-  player.moving = ax !== 0 || ay !== 0;
 
-  if (player.moving) {
+  if (ax !== 0 || ay !== 0) {
+    // Keyboard always wins over a tap destination.
+    walkTarget = null;
+    walkBox = null;
     const inv = 1 / Math.hypot(ax, ay);
     ax *= inv; ay *= inv;
     player.x += ax * CONFIG.PLAYER_SPEED * dt;
@@ -773,12 +829,51 @@ function updatePlayer(dt) {
     else player.dir = ay > 0 ? 'down' : 'up';
     if (ax !== 0) player.face = ax < 0 ? -1 : 1;
 
+    player.moving = true;
     dustTimer -= dt;
     if (dustTimer <= 0) {
       dustTimer = 0.15;
       spawnDust(player.x, player.y + 24);
     }
+    return;
   }
+
+  if (walkTarget) {
+    // Tap-to-walk: head for the tapped spot and stop on arrival.
+    const dx = walkTarget.x - player.x;
+    const dy = walkTarget.y - player.y;
+    const d = Math.hypot(dx, dy);
+    const arriveDist = walkBox ? CONFIG.INTERACT_RADIUS : 5;
+
+    if (d <= Math.max(arriveDist, CONFIG.PLAYER_SPEED * dt)) {
+      if (walkBox && !walkBox.opened) touchOpenBox = walkBox;
+      walkTarget = null;
+      walkBox = null;
+      player.moving = false;
+      return;
+    }
+
+    const inv = 1 / d;
+    const mx = dx * inv;
+    const my = dy * inv;
+    player.x += mx * CONFIG.PLAYER_SPEED * dt;
+    player.y += my * CONFIG.PLAYER_SPEED * dt;
+    player.walk += dt * 12;
+
+    if (Math.abs(mx) >= Math.abs(my)) player.dir = mx > 0 ? 'right' : 'left';
+    else player.dir = my > 0 ? 'down' : 'up';
+    if (mx !== 0) player.face = mx < 0 ? -1 : 1;
+
+    player.moving = true;
+    dustTimer -= dt;
+    if (dustTimer <= 0) {
+      dustTimer = 0.15;
+      spawnDust(player.x, player.y + 24);
+    }
+    return;
+  }
+
+  player.moving = false;
 }
 
 function updateCamera(dt) {
@@ -835,18 +930,20 @@ function update(dt) {
   if (state === 'title') return;
 
   if (state === 'playing') {
+    rotateToastTimer = Math.max(0, rotateToastTimer - dt);
     updatePlayer(dt);
     updateCamera(dt);
     updateBoxSpawning();
     promptBox = nearestBoxInRange();
 
     updateDinos(dt);
-    if (state !== 'playing') { openQueued = false; return; }
+    if (state !== 'playing') { openQueued = false; touchOpenBox = null; return; }
 
     // The win card waits until every egg currently being eaten has finished
     // its flight + chomp animation.
     if (eggs >= CONFIG.EGGS_TO_WIN && !effects.some(e => e.kind === 'eat')) {
       openQueued = false;
+      touchOpenBox = null;
       triggerWin();
       return;
     }
@@ -856,6 +953,18 @@ function update(dt) {
       // Don't let rapid opening overshoot the win target while eggs are
       // still being eaten.
       if (eggs + pendingEggEats() < CONFIG.EGGS_TO_WIN) tryOpenBox();
+    }
+
+    // A box tapped on screen (or reached by tap-to-walk) opens here, after
+    // the dinosaur checks, exactly like the SPACE key.
+    if (touchOpenBox) {
+      const b = touchOpenBox;
+      touchOpenBox = null;
+      if (!b.opened &&
+          dist2(player.x, player.y, b.x, b.y) < CONFIG.INTERACT_RADIUS * CONFIG.INTERACT_RADIUS &&
+          eggs + pendingEggEats() < CONFIG.EGGS_TO_WIN) {
+        openBox(b);
+      }
     }
   } else if (state === 'dying') {
     deathTimer -= dt;
@@ -2137,16 +2246,37 @@ function drawPrompt(camX, camY) {
   ctx.moveTo(-9, 17); ctx.lineTo(9, 17); ctx.lineTo(0, 29);
   ctx.closePath(); ctx.fill();
 
-  // Keycap
-  ctx.fillStyle = '#f2f7ec';
-  rr(-67, -14, 56, 28, 8);
-  ctx.fill();
-  ctx.strokeStyle = '#c9d8bb';
-  ctx.lineWidth = 2;
-  rr(-67, -14, 56, 28, 8);
-  ctx.stroke();
-  text('SPACE', -39, 0, 12, '#3b5d33', 'center', null, 0, true);
-  text('OPEN', 28, 0, 15, '#6b8a5f', 'center', null, 0, true);
+  if (touchMode) {
+    // Tap badge with a little tap ripple
+    ctx.fillStyle = '#f2f7ec';
+    rr(-67, -14, 56, 28, 8);
+    ctx.fill();
+    ctx.strokeStyle = '#c9d8bb';
+    ctx.lineWidth = 2;
+    rr(-67, -14, 56, 28, 8);
+    ctx.stroke();
+    ctx.fillStyle = '#3b5d33';
+    circle(-49, 0, 3.6); ctx.fill();
+    ctx.strokeStyle = 'rgba(59,93,51,0.55)';
+    ctx.lineWidth = 2;
+    circle(-49, 0, 8); ctx.stroke();
+    ctx.globalAlpha = 0.5;
+    circle(-49, 0, 12); ctx.stroke();
+    ctx.globalAlpha = 1;
+    text('TAP', -21, 0, 13, '#3b5d33', 'center', null, 0, true);
+    text('OPEN', 30, 0, 15, '#6b8a5f', 'center', null, 0, true);
+  } else {
+    // Keycap
+    ctx.fillStyle = '#f2f7ec';
+    rr(-67, -14, 56, 28, 8);
+    ctx.fill();
+    ctx.strokeStyle = '#c9d8bb';
+    ctx.lineWidth = 2;
+    rr(-67, -14, 56, 28, 8);
+    ctx.stroke();
+    text('SPACE', -39, 0, 12, '#3b5d33', 'center', null, 0, true);
+    text('OPEN', 28, 0, 15, '#6b8a5f', 'center', null, 0, true);
+  }
   ctx.restore();
 }
 
@@ -2158,6 +2288,59 @@ function drawVignette() {
   }
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, W, H);
+}
+
+function drawRotateHint(cx, y, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const w = 330;
+  const h = 44;
+  const x = cx - w / 2;
+  ctx.fillStyle = 'rgba(30,55,22,0.18)';
+  rr(x, y + 4, w, h, 22);
+  ctx.fill();
+  ctx.fillStyle = '#fffdf4';
+  rr(x, y, w, h, 22);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(80,110,65,0.25)';
+  ctx.lineWidth = 2;
+  rr(x, y, w, h, 22);
+  ctx.stroke();
+
+  // Little phone
+  ctx.strokeStyle = '#3c5c33';
+  ctx.lineWidth = 2;
+  rr(x + 26, y + 12, 12, 20, 3);
+  ctx.stroke();
+  ctx.fillStyle = '#3c5c33';
+  circle(x + 32, y + 27, 1.4);
+  ctx.fill();
+
+  // Circular arrow beside it
+  const acx = x + 58;
+  const acy = y + h / 2;
+  const ar = 10;
+  const aEnd = 2.1;
+  ctx.strokeStyle = '#3c5c33';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(acx, acy, ar, -2.2, aEnd);
+  ctx.stroke();
+  const ex = acx + ar * Math.cos(aEnd);
+  const ey = acy + ar * Math.sin(aEnd);
+  const tvx = -Math.sin(aEnd);
+  const tvy = Math.cos(aEnd);
+  ctx.fillStyle = '#3c5c33';
+  ctx.beginPath();
+  ctx.moveTo(ex + tvx * 5.5, ey + tvy * 5.5);
+  ctx.lineTo(ex - tvy * 3.4, ey + tvx * 3.4);
+  ctx.lineTo(ex + tvy * 3.4, ey - tvx * 3.4);
+  ctx.closePath();
+  ctx.fill();
+
+  text('Rotate for a bigger view', x + 80, y + h / 2 + 1, 15, '#3c5c33', 'left');
+  ctx.restore();
 }
 
 function drawHUD() {
@@ -2192,17 +2375,27 @@ function drawHUD() {
   }
   ctx.restore();
 
-  // Restart hint, bottom-left
+  // Restart chip, bottom-left — tappable on touch and mouse alike.
+  const chip = restartChipRect();
   ctx.save();
   ctx.fillStyle = 'rgba(255,255,255,0.58)';
-  rr(16, H - 48, 112, 30, 15);
+  rr(chip.x, chip.y, chip.w, chip.h, 15);
   ctx.fill();
-  ctx.fillStyle = '#3c5c33';
-  rr(24, H - 42, 20, 20, 5);
-  ctx.fill();
-  text('R', 34, H - 32, 12, '#ffffff', 'center', null, 0, true);
-  text('restart', 50, H - 31, 13, '#3c5c33', 'left');
+  if (touchMode) {
+    text('restart', chip.x + chip.w / 2, chip.y + chip.h / 2 + 1, 13, '#3c5c33', 'center');
+  } else {
+    ctx.fillStyle = '#3c5c33';
+    rr(chip.x + 8, chip.y + 6, 20, 20, 5);
+    ctx.fill();
+    text('R', chip.x + 18, chip.y + 16, 12, '#ffffff', 'center', null, 0, true);
+    text('restart', chip.x + 34, chip.y + 17, 13, '#3c5c33', 'left');
+  }
   ctx.restore();
+
+  // Brief "rotate your phone" nudge while playing in portrait.
+  if (touchMode && rotateToastTimer > 0) {
+    drawRotateHint(W / 2, 14, clamp(rotateToastTimer, 0, 1) * 0.95);
+  }
 }
 
 function drawMute() {
@@ -2337,11 +2530,20 @@ function drawTitle() {
   // Controls line
   ctx.save();
   ctx.globalAlpha = 0.9;
-  text('ARROWS / WASD  move', W / 2 - 250, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
-  text('SPACE  open boxes', W / 2 - 40, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
-  text('R  restart', W / 2 + 135, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
-  text('M  mute', W / 2 + 265, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
+  if (touchMode) {
+    text('TAP to move · TAP a box to open it', W / 2, H - 38, 16, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
+  } else {
+    text('ARROWS / WASD  move', W / 2 - 250, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
+    text('SPACE  open boxes', W / 2 - 40, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
+    text('R  restart', W / 2 + 135, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
+    text('M  mute', W / 2 + 265, H - 38, 14, '#fffdf2', 'center', 'rgba(35,70,30,0.5)', 4);
+  }
   ctx.restore();
+
+  // Portrait phones get a friendly nudge up top.
+  if (touchMode && isPortrait()) {
+    drawRotateHint(W / 2, 12, 0.95);
+  }
 }
 
 function drawStartButton() {
@@ -2369,10 +2571,10 @@ function drawStartButton() {
   ctx.fillStyle = 'rgba(255,255,255,0.17)';
   rr(x + 8, y + 7, w - 16, 26, 16);
   ctx.fill();
-  text('PRESS SPACE TO START', W / 2, y + h / 2 + 1, 23, '#ffffff', 'center', '#c74a4a', 4, true);
+  text(touchMode ? 'TAP TO START' : 'PRESS SPACE TO START', W / 2, y + h / 2 + 1, 23, '#ffffff', 'center', '#c74a4a', 4, true);
   ctx.restore();
 
-  text('or click anywhere', W / 2, y + h + 22, 14, 'rgba(48,80,40,0.85)', 'center', 'rgba(255,255,255,0.5)', 3);
+  text(touchMode ? 'or press SPACE' : 'or click anywhere', W / 2, y + h + 22, 14, 'rgba(48,80,40,0.85)', 'center', 'rgba(255,255,255,0.5)', 3);
 }
 
 /* ---------------------------------------------------------------------------
@@ -2595,11 +2797,47 @@ window.addEventListener('blur', () => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  mouse = toGamePoint(e);
+  const p = toGamePoint(e);
+  mouse = p;
+
+  // Dragging steers the tap-to-walk destination in real time.
+  if (state === 'playing' && activePointerId === e.pointerId && !touchOpenBox) {
+    const world = toWorldPoint(p);
+    if (walkBox && tapDownPoint &&
+        dist(p.x, p.y, tapDownPoint.x, tapDownPoint.y) > 20) {
+      // The finger slid off the box tap — treat it as a ground drag.
+      walkBox = null;
+    }
+    if (!walkBox) walkTarget = world;
+  }
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  if (activePointerId === e.pointerId) activePointerId = null;
+});
+
+canvas.addEventListener('pointercancel', (e) => {
+  if (activePointerId === e.pointerId) activePointerId = null;
 });
 
 canvas.addEventListener('pointerleave', () => {
   mouse = { x: -999, y: -999 };
+});
+
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+
+// Older iOS Safari audio-unlock fallback.
+window.addEventListener('touchstart', ensureAudio, { passive: true });
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    keys.clear();
+    walkTarget = null;
+    walkBox = null;
+    activePointerId = null;
+  }
 });
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -2620,10 +2858,58 @@ canvas.addEventListener('pointerdown', (e) => {
 
   if (state === 'gameover' || state === 'win') {
     restartGame();
+    return;
+  }
+
+  if (state === 'playing') {
+    handleGameTap(p, e.pointerId);
   }
 });
 
+function handleGameTap(p, pointerId) {
+  // The restart chip is tappable — handy for touch and mouse alike.
+  if (hitRect(p, restartChipRect())) {
+    restartGame();
+    return;
+  }
+
+  const world = toWorldPoint(p);
+
+  // Tapping a box: open it now if close enough, otherwise walk to it and
+  // open automatically on arrival.
+  const box = boxAtPoint(world.x, world.y, 36);
+  if (box) {
+    if (dist2(player.x, player.y, box.x, box.y) < CONFIG.INTERACT_RADIUS * CONFIG.INTERACT_RADIUS) {
+      touchOpenBox = box;
+      walkTarget = null;
+      walkBox = null;
+    } else {
+      walkBox = box;
+      walkTarget = { x: box.x, y: box.y };
+    }
+    activePointerId = pointerId;
+    tapDownPoint = p;
+    return;
+  }
+
+  // Tapping himself stops him.
+  if (dist2(world.x, world.y, player.x, player.y) < 26 * 26) {
+    walkTarget = null;
+    walkBox = null;
+    return;
+  }
+
+  // Tapping the ground walks him there.
+  walkBox = null;
+  walkTarget = world;
+  activePointerId = pointerId;
+  tapDownPoint = p;
+}
+
 window.addEventListener('resize', fit);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fit);
+}
 
 /* ---------------------------------------------------------------------------
    Go
@@ -2644,7 +2930,12 @@ window.DINOSAUR_EASTER = {
   get dinos() { return dinos; },
   get player() { return player; },
   get camera() { return camera; },
-  get prompt() { return promptBox; }
+  get prompt() { return promptBox; },
+  get touchMode() { return touchMode; },
+  get walkTarget() { return walkTarget; },
+  get walkBox() { return walkBox; },
+  get touchOpenBox() { return touchOpenBox; },
+  setTouchMode(v) { touchMode = !!v; }
 };
 
 let lastTime = performance.now();
